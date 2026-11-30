@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Super Mario RPG",
+  "wikidata": "Q119822934",
+  "system": "Switch",
+  "type": "recomp",
+  "original": { "revision": "1.0.1" },
+  "project": "Star Road Recomp",
+  "status": "exploring",
+  "targets": ["Windows"],
+  "approach": "Ahead-of-time ARM64 to x86-64 recompilation, Switch services and NVN reimplemented on Vulkan; decompilation later",
+  "maintainers": [{ "name": "finalpantasy", "link": "https://github.com/finalpantasy" }],
+  "notes": "Analysis and tooling only, nothing playable yet. The recompiler is being designed."
+}
