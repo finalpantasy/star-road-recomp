@@ -172,6 +172,69 @@ void prof_dump(void) {
     }
 }
 
+/* Handle-leak tripwire (2026-12-03): a recomp process once grew to 4.4 million kernel handles over 19 hours (about 64 a second) and
+ * exhausted Windows. Every 10 s compare our handle count with the limits: from HG_WARN on, each doubling logs a census by object type
+ * (it names the leak), and at the stop limit the run ends with exit code 7. SMRPG_HANDLE_LIMIT sets the stop limit (0: log only). */
+#define HG_WARN 20000
+#define HG_STOP 250000
+typedef struct { PVOID obj; ULONG_PTR pid; ULONG_PTR value; ULONG access; USHORT trace; USHORT type; ULONG attrs; ULONG rsv; } HgEntry;
+typedef struct { ULONG_PTR count; ULONG_PTR rsv; HgEntry e[1]; } HgTable;
+typedef struct { USHORT len, max; PWSTR buf; } HgUStr;
+typedef LONG(NTAPI *HgQuerySys)(ULONG, PVOID, ULONG, PULONG);
+typedef LONG(NTAPI *HgQueryObj)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
+static void handle_census(void) {
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    HgQuerySys qs = nt ? (HgQuerySys)(void *)GetProcAddress(nt, "NtQuerySystemInformation") : 0;
+    HgQueryObj qo = nt ? (HgQueryObj)(void *)GetProcAddress(nt, "NtQueryObject") : 0;
+    if (!qs || !qo) return;
+    ULONG cap = 16u << 20, need = 0;
+    HgTable *t = 0;
+    for (int tries = 0; tries < 6; tries++) {                    /* SystemExtendedHandleInformation (64) lists every handle on the PC */
+        t = (HgTable *)VirtualAlloc(0, cap, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!t) return;
+        LONG st = qs(64, t, cap, &need);
+        if (st >= 0) break;
+        VirtualFree(t, 0, MEM_RELEASE); t = 0;
+        if (cap >= (1u << 30)) return;
+        cap = need > cap ? (need + (4u << 20)) : cap * 2;
+    }
+    if (!t) return;
+    ULONG_PTR me = GetCurrentProcessId();
+    unsigned counts[256] = {0}; ULONG_PTR sample[256] = {0};
+    for (ULONG_PTR i = 0; i < t->count; i++)
+        if (t->e[i].pid == me) { counts[t->e[i].type & 255]++; sample[t->e[i].type & 255] = t->e[i].value; }
+    for (int ty = 0; ty < 256; ty++) {
+        if (counts[ty] < 64) continue;
+        char name[64] = "?";
+        union { HgUStr s; unsigned char raw[1024]; } info;
+        if (qo((HANDLE)sample[ty], 2 /* ObjectTypeInformation */, &info, sizeof info, 0) >= 0 && info.s.buf)
+            WideCharToMultiByte(CP_UTF8, 0, info.s.buf, info.s.len / 2, name, sizeof name - 1, 0, 0);
+        rt_log("HANDLES census: type %d (%s) x %u", ty, name, counts[ty]);
+    }
+    VirtualFree(t, 0, MEM_RELEASE);
+}
+
+static DWORD WINAPI handle_guard_main(LPVOID unused) {
+    (void)unused;
+    const char *lim = getenv("SMRPG_HANDLE_LIMIT");
+    DWORD stop = lim && *lim ? (DWORD)strtoul(lim, 0, 10) : HG_STOP, next_census = HG_WARN, prev = 0;
+    for (;;) {
+        Sleep(10000);
+        DWORD n = 0;
+        if (!GetProcessHandleCount(GetCurrentProcess(), &n)) continue;
+        if (n >= next_census) {
+            rt_log("HANDLES: %lu open (+%ld in 10 s); stop limit %lu", (unsigned long)n, (long)n - (long)prev, (unsigned long)stop);
+            handle_census();
+            rt_log_flush();
+            while (next_census <= n) next_census *= 2;
+        }
+        if (stop && n >= stop) { if (n < next_census) handle_census(); rt_exit(7, "handle leak tripwire (SMRPG_HANDLE_LIMIT)"); }
+        prev = n;
+    }
+    return 0;
+}
+
 static DWORD WINAPI watchdog_main(LPVOID p) {
     DWORD ms = (DWORD)(uintptr_t)p;
     Sleep(ms);
@@ -284,6 +347,7 @@ int main(int argc, char **argv) {
 
     if (getenv("SMRPG_PROF")) CreateThread(NULL, 0, prof_main, (LPVOID)(uintptr_t)(DWORD)atoi(getenv("SMRPG_PROF")), 0, NULL);
     CreateThread(NULL, 0, watchdog_main, (LPVOID)(uintptr_t)((DWORD)g_max_seconds * 1000), 0, NULL);
+    CloseHandle(CreateThread(NULL, 0, handle_guard_main, NULL, 0, NULL));
     HANDLE bt = CreateThread(NULL, 64u << 20, boot_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     g_boot_host = bt;
     if (!bt) rt_exit(10, "cannot create boot thread");

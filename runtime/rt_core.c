@@ -279,6 +279,15 @@ void rt_call_guest(Ctx *c, uint64_t addr) {
 
 /* ------------------------------------------------------------------ fatal */
 static volatile LONG g_dying;
+static volatile DWORD g_dying_tid;
+/* Another thread is already writing the crash report: wait for it to end the process. If the dying thread itself faults again while
+ * reporting, or the report never finishes, end the process here so it can never be left parked forever (2026-12-03: a process lived
+ * 44 h stuck after a run). */
+static void wait_for_death(void) {
+    if (g_dying_tid != GetCurrentThreadId()) Sleep(30000);
+    TerminateProcess(GetCurrentProcess(), 6);
+    for (;;) Sleep(1000);
+}
 
 static void dump_ctx(const Ctx *c) {
     rt_log("guest ctx: pc=%#llx sp=%#llx lr=%#llx fp=%#llx", (unsigned long long)c->pc, (unsigned long long)c->x[31],
@@ -328,7 +337,8 @@ static void dump_addrs(void) {
 }
 
 void rt_fatal(Ctx *c, const char *what, uint64_t arg) {
-    if (InterlockedExchange(&g_dying, 1)) { Sleep(INFINITE); }
+    if (InterlockedExchange(&g_dying, 1)) wait_for_death();
+    g_dying_tid = GetCurrentThreadId();
     rt_log("FATAL: %s (%#llx)", what, (unsigned long long)arg);
     if (c) dump_ctx(c);
     dump_addrs();
@@ -358,7 +368,8 @@ static LONG WINAPI rt_veh(EXCEPTION_POINTERS *ep) {
     default:
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    if (InterlockedExchange(&g_dying, 1)) { Sleep(INFINITE); }
+    if (InterlockedExchange(&g_dying, 1)) wait_for_death();
+    g_dying_tid = GetCurrentThreadId();
     const EXCEPTION_RECORD *er = ep->ExceptionRecord;
     rt_log("HOST CRASH: code=%#lx host rip=%p (image+%#llx) fault addr=%#llx (%s)", (unsigned long)code, er->ExceptionAddress,
            (unsigned long long)((uintptr_t)er->ExceptionAddress - (uintptr_t)GetModuleHandleA(NULL)),
@@ -411,7 +422,10 @@ void rt_exit(int code, const char *why) {
     if (code == 4) dump_addrs();   /* watchdog: lets a passing run be compared with a crashing one */
     rt_summary();
     rt_log_flush();
-    ExitProcess((UINT)code);
+    fflush(NULL);
+    /* TerminateProcess, not ExitProcess: DLL detach in the GPU and audio drivers can hang an exiting process with its threads half gone,
+     * and a hung process is never reaped (2026-12-03: a recomp process lived 19 h). Nothing here relies on atexit or DLL detach. */
+    TerminateProcess(GetCurrentProcess(), (UINT)code);
     for (;;) Sleep(1000);
 }
 
