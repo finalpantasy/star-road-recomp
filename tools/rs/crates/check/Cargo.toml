@@ -1,0 +1,17 @@
+[package]
+name = "check"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "game_check: project check runner with receipts (task-76), port of tools/game_check.py"
+
+[[bin]]
+name = "game_check"
+path = "src/main.rs"
+
+[dependencies]
+rtprep = { path = "../rtprep" }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+regex = "1"
+roxmltree = "0.21"

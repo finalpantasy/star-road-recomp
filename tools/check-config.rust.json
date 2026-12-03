@@ -1,0 +1,87 @@
+{
+  "commands": [
+    {
+      "id": "inputs",
+      "argv": [
+        "{rs}/testrun.exe",
+        "inputs",
+        "--report",
+        "{run_dir}/inputs.json"
+      ],
+      "timeout_seconds": 600,
+      "report": "{run_dir}/inputs.json",
+      "format": "json"
+    },
+    {
+      "id": "lifter",
+      "argv": [
+        "{python}",
+        "-I",
+        "{root}/tests/test_lifter.py",
+        "--report",
+        "{run_dir}/lifter.json"
+      ],
+      "timeout_seconds": 600,
+      "report": "{run_dir}/lifter.json",
+      "format": "json"
+    },
+    {
+      "id": "no-reuse",
+      "argv": [
+        "{rs}/testrun.exe",
+        "no-reuse",
+        "--report",
+        "{run_dir}/no_reuse.json"
+      ],
+      "timeout_seconds": 120,
+      "report": "{run_dir}/no_reuse.json",
+      "format": "json"
+    },
+    {
+      "id": "rthard",
+      "argv": [
+        "{rs}/testrun.exe",
+        "rthard",
+        "--real",
+        "--report",
+        "{run_dir}/rthard.json"
+      ],
+      "timeout_seconds": 600,
+      "report": "{run_dir}/rthard.json",
+      "format": "json"
+    },
+    {
+      "id": "sync",
+      "argv": [
+        "{rs}/testrun.exe",
+        "sync",
+        "--report",
+        "{run_dir}/sync.json"
+      ],
+      "timeout_seconds": 600,
+      "report": "{run_dir}/sync.json",
+      "format": "json"
+    },
+    {
+      "id": "crypto",
+      "argv": [
+        "{python}",
+        "-I",
+        "{root}/tests/test_crypto_a64.py",
+        "--report",
+        "{run_dir}/crypto.json"
+      ],
+      "timeout_seconds": 300,
+      "report": "{run_dir}/crypto.json",
+      "format": "json"
+    }
+  ],
+  "extra_inputs": [],
+  "exclude_inputs": [
+    "docs",
+    "backlog",
+    "STATE.md",
+    "Super Mario RPG [0100BC0018138000] [v0].xci",
+    "v-super_mario_rpg_v65536.nsp"
+  ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "postgame"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Research helpers for task-24: MS-NRBF table reader and field script scan (task-77), ports of tools/postgame (D-015)"
+
+[lib]
+name = "postgame"
+
+[[bin]]
+name = "nrbf_read"
+path = "src/bin/nrbf_read.rs"
+[[bin]]
+name = "script_scan"
+path = "src/bin/script_scan.rs"

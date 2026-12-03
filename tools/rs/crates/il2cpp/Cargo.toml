@@ -1,0 +1,54 @@
+[package]
+name = "il2cpp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "NSO loader, eh_frame reader and ELF writer (task-77), ports of tools/il2cpp nso.py, ehframe.py, nso2elf.py (D-015)"
+
+[lib]
+name = "il2cpp"
+
+[[bin]]
+name = "nso"
+path = "src/bin/nso.rs"
+[[bin]]
+name = "nso2elf"
+path = "src/bin/nso2elf.rs"
+[[bin]]
+name = "metadata"
+path = "src/bin/metadata.rs"
+[[bin]]
+name = "export_tables"
+path = "src/bin/export_tables.rs"
+[[bin]]
+name = "ehframe_dump"
+path = "src/bin/ehframe_dump.rs"
+
+[[bin]]
+name = "build_features"
+path = "src/bin/build_features.rs"
+[[bin]]
+name = "features_dump"
+path = "src/bin/features_dump.rs"
+[[bin]]
+name = "classify"
+path = "src/bin/classify.rs"
+[[bin]]
+name = "loo_check"
+path = "src/bin/loo_check.rs"
+[[bin]]
+name = "spot_check"
+path = "src/bin/spot_check.rs"
+[[bin]]
+name = "crosscheck_dumper"
+path = "src/bin/crosscheck_dumper.rs"
+[[bin]]
+name = "ghidra_export"
+path = "src/bin/ghidra_export.rs"
+
+[dependencies]
+sha2 = "0.10"
+memchr = "2"
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = "1"

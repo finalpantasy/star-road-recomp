@@ -1,0 +1,20 @@
+[package]
+name = "texmanifest"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Texture manifest exporters and the UnityFS reader they use (task-77): ports of export_manifest*.py and tools/survey/unityfs.py (D-015)"
+
+[lib]
+name = "unityfs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "export_manifest"
+path = "src/bin/export_manifest.rs"
+[[bin]]
+name = "export_manifest_extra"
+path = "src/bin/export_manifest_extra.rs"
+
+[dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

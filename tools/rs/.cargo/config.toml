@@ -1,0 +1,4 @@
+# Build outputs stay on A: (big outputs never in the repo). Tools run only on this machine, so they are tuned for its CPU.
+[build]
+target-dir = "A:/AI/Recomps/smrpg-work/build/rs-target"
+rustflags = ["-C", "target-cpu=native"]

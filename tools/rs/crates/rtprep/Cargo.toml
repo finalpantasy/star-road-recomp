@@ -1,0 +1,32 @@
+[package]
+name = "rtprep"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Run and build tooling for Star Road Recomp: heavy.lock, build_game, run_game, live_rows (task-76)"
+
+[lib]
+name = "rtprep"
+
+[[bin]]
+name = "heavy_lock"
+path = "src/bin/heavy_lock.rs"
+[[bin]]
+name = "build_game"
+path = "src/bin/build_game.rs"
+[[bin]]
+name = "run_game"
+path = "src/bin/run_game.rs"
+[[bin]]
+name = "live_rows"
+path = "src/bin/live_rows.rs"
+
+[[bin]]
+name = "prep_images"
+path = "src/bin/prep_images.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+regex = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_ToolHelp"] }
