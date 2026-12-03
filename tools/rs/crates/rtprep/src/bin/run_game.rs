@@ -75,6 +75,11 @@ fn run(a: &Args) -> i32 {
             return 1;
         }
     };
+    // The game lives in a kill-on-close job: if this runner dies for any reason, Windows kills the game with it.
+    let job = GameJob::new();
+    if !job.as_ref().is_some_and(|j| j.assign(&child)) {
+        println!("WARNING: could not put the game in a kill-on-close job; only the timeout kill protects this run");
+    }
     let start = Instant::now();
     let limit = Duration::from_secs((a.seconds + 30).max(0) as u64);
     let mut code: Option<i32> = None;
@@ -85,10 +90,22 @@ fn run(a: &Args) -> i32 {
         }
         if start.elapsed() > limit {
             taskkill_tree(child.id());
-            println!("(killed after timeout)");
+            if let Some(j) = &job {
+                j.kill_all();
+            }
+            // A process stuck in exit can survive taskkill for a while; say so loudly instead of leaving it behind silently.
+            let gone = (0..250).any(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                matches!(child.try_wait(), Ok(Some(_)))
+            });
+            println!("(killed after timeout{})", if gone { "" } else { "; WARNING: the game process is still alive, kill it by PID" });
             break; // Python leaves returncode None here
         }
         std::thread::sleep(Duration::from_millis(20));
+    }
+    // Anything the game started (a relaunched child) goes too.
+    if let Some(j) = &job {
+        j.kill_all();
     }
     let rx = match Regex::new(&a.grep) {
         Ok(r) => r,

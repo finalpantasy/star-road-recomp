@@ -34,7 +34,7 @@ None yet.
 - Public identity: commits as `finalpantasy` with its noreply email. No real names, personal emails or `C:\Users\...` paths in any committed file or message.
 - Correctness is measured against the original: every subsystem gets a reference test (recorded inputs, state hashes, captures) before it is called done.
 - Upgrades (4K, high frame rate, quality of life, mods) are built from day one (D-004), each behind an option with a faithful mode for A/B checks.
-- Heavy processes (lifter runs, full builds, game runs): one at a time, BelowNormal priority, under 10 minutes unless asked, closed when done. Kill only your own PIDs (`taskkill /PID <pid> /T /F`), never by name.
+- Heavy processes (lifter runs, full builds, game runs): several may run at once (the owner, 2026-12-03); each BelowNormal priority, under 10 minutes unless asked, closed when done. Runners that take `heavy.lock` still queue on it. Kill only your own PIDs (`taskkill /PID <pid> /T /F`), never by name.
 - Big outputs (extraction, generated C, build trees) go on A:, never in this repo.
 - No automatic hooks, installs, downloads, external writes, commits or pushes without the owner's yes for that action.
 - Never open a visible game window on the owner's desktop; run windowed tests hidden.

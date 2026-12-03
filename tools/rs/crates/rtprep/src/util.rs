@@ -204,6 +204,57 @@ pub fn taskkill_tree(pid: u32) {
         .status();
 }
 
+/// A kill-on-close job object for a game run (2026-12-03: an orphaned smrpg.exe outlived its runner, got stuck and held 4.4 million
+/// handles for 44 hours). Every process in the job dies when the job's last handle closes, so the game cannot outlive the runner even if
+/// the runner itself is killed or crashes.
+pub struct GameJob(windows_sys::Win32::Foundation::HANDLE);
+
+impl GameJob {
+    pub fn new() -> Option<GameJob> {
+        use windows_sys::Win32::System::JobObjects::*;
+        unsafe {
+            let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if h.is_null() {
+                return None;
+            }
+            let mut li: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                &li as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                windows_sys::Win32::Foundation::CloseHandle(h);
+                return None;
+            }
+            Some(GameJob(h))
+        }
+    }
+
+    /// Put a running child in the job; false when Windows refuses (the caller still has taskkill as a fallback).
+    pub fn assign(&self, child: &std::process::Child) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        unsafe { windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(self.0, child.as_raw_handle() as _) != 0 }
+    }
+
+    /// Kill every process still in the job.
+    pub fn kill_all(&self) {
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+impl Drop for GameJob {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
 /// Write bytes, creating parent directories.
 pub fn write_file(p: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(d) = p.parent() {

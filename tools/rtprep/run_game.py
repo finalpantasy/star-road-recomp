@@ -23,6 +23,32 @@ def gpu_busy():
         return None
 
 
+def kill_on_close_job(pid):
+    """Put pid in a kill-on-close job held by this process, so the game dies with the runner even if the runner is killed
+    (2026-12-03: an orphaned smrpg.exe got stuck and held 4.4 million handles for 44 hours). Returns the job handle or None."""
+    import ctypes
+    from ctypes import wintypes as W
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = W.HANDLE
+    k32.OpenProcess.restype = W.HANDLE
+    k32.SetInformationJobObject.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD]
+    k32.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    info = (ctypes.c_byte * 144)()                      # JOBOBJECT_EXTENDED_LIMIT_INFORMATION (x64)
+    ctypes.c_uint32.from_buffer(info, 16).value = 0x2000  # BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ph = k32.OpenProcess(0x0001 | 0x0100, False, pid)   # PROCESS_TERMINATE | PROCESS_SET_QUOTA
+    ok = ph and k32.SetInformationJobObject(job, 9, info, 144) and k32.AssignProcessToJobObject(job, ph)
+    if ph:
+        k32.CloseHandle(ph)
+    if not ok:
+        k32.CloseHandle(job)
+        return None
+    return job                                          # never closed on purpose: the job closes when this process exits
+
+
 def run(a):
     busy = gpu_busy()
     if busy is not None and busy >= 30:
@@ -39,11 +65,17 @@ def run(a):
     cmd = [exe, "--max-seconds", str(a.seconds), "--log", log, "--img", os.path.join(BUILD, "img")] + a.rest
     errf = open(log + ".err", "wb")          # the NVN layer and other host libraries print to stderr
     p = subprocess.Popen(cmd, creationflags=0x4000 | 0x08000000, stdout=subprocess.DEVNULL, stderr=errf, env=env)
+    if not kill_on_close_job(p.pid):
+        print("WARNING: could not put the game in a kill-on-close job; only the timeout kill protects this run")
     try:
         p.wait(timeout=a.seconds + 30)
     except subprocess.TimeoutExpired:
         subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
-        print("(killed after timeout)")
+        try:
+            p.wait(timeout=5)
+            print("(killed after timeout)")
+        except subprocess.TimeoutExpired:
+            print(f"(killed after timeout; WARNING: smrpg.exe pid {p.pid} is still alive, kill it by PID)")
     rx = re.compile(a.grep)
     n = 0
     for line in open(log, errors="replace"):
