@@ -1,0 +1,196 @@
+//! Generators shared by the lifter, the interpreter and the tests (port of tools/lifter/gen.py).
+use crate::fields::{F, I};
+use crate::ops::{self, G, K};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+pub const CTRL: [&str; 10] = ["b", "bl", "cbz", "tbz", "bcond", "br", "blr", "ret", "svc", "brk"];
+pub const IROP_BAD: u16 = 0xFFFF;
+
+/// (name, id) in IROP_ID dict order: legacy ops, the control records, then the ops registered later.
+pub fn irop_ids() -> &'static Vec<(String, u16)> {
+    static T: OnceLock<Vec<(String, u16)>> = OnceLock::new();
+    T.get_or_init(|| {
+        let order = ops::order();
+        let legacy: Vec<&&ops::OpDef> = order.iter().filter(|o| matches!(o.group, G::Base | G::SimdA | G::SimdB)).collect();
+        let mut v: Vec<(String, u16)> = Vec::new();
+        for (i, o) in legacy.iter().enumerate() {
+            v.push((o.name.to_string(), i as u16));
+        }
+        for (i, n) in CTRL.iter().enumerate() {
+            v.push((format!("ctl_{}", n), (legacy.len() + i) as u16));
+        }
+        for o in order.iter().filter(|o| matches!(o.group, G::Crypto | G::SimdBSat)) {
+            let id = v.len() as u16;
+            v.push((o.name.to_string(), id));
+        }
+        v
+    })
+}
+
+fn irop_map() -> &'static HashMap<String, u16> {
+    static M: OnceLock<HashMap<String, u16>> = OnceLock::new();
+    M.get_or_init(|| irop_ids().iter().cloned().collect())
+}
+
+struct Slot {
+    op: u16,
+    bs: Vec<&'static str>,
+    ims: Vec<&'static str>,
+}
+
+fn slot_map() -> &'static HashMap<&'static str, Slot> {
+    static M: OnceLock<HashMap<&'static str, Slot>> = OnceLock::new();
+    M.get_or_init(|| {
+        let ids = irop_map();
+        ops::order()
+            .iter()
+            .map(|def| {
+                let bs = def.fields.iter().filter(|f| f.kind != K::Imm).map(|f| f.name).collect();
+                let ims = def.fields.iter().filter(|f| f.kind == K::Imm).map(|f| f.name).collect();
+                (def.name, Slot { op: ids[def.name], bs, ims })
+            })
+            .collect()
+    })
+}
+
+fn ctl_id(name: &str) -> u16 {
+    static M: OnceLock<HashMap<&'static str, u16>> = OnceLock::new();
+    M.get_or_init(|| CTRL.iter().map(|n| (*n, irop_map()[&format!("ctl_{}", n)])).collect())[name]
+}
+
+fn s64(v: I) -> i64 {
+    (v as u64) as i64
+}
+
+/// 32-byte IR record: u16 op, u8 f[10], u32 aux, s64 i[2]. None when a value does not fit (the Python raises struct.error).
+pub fn encode(name: &str, f: &F, aux: u32) -> Option<[u8; 32]> {
+    let mut b = [0i128; 10];
+    let mut i = [0i64; 2];
+    let op: u16;
+    if CTRL.contains(&name) {
+        match name {
+            "b" | "bl" | "bcond" => {
+                i[0] = s64(f.get("target"));
+                if name == "bcond" {
+                    b[0] = f.get("cond");
+                }
+            }
+            "cbz" => {
+                b[0] = f.get("rt");
+                b[1] = f.get("sf");
+                b[2] = f.get("nz");
+                i[0] = s64(f.get("target"));
+            }
+            "tbz" => {
+                b[0] = f.get("rt");
+                b[1] = f.get("bit");
+                b[2] = f.get("nz");
+                i[0] = s64(f.get("target"));
+            }
+            "br" | "blr" | "ret" => b[0] = f.get("rn"),
+            _ => {
+                let v = f.get("imm");
+                if v < i64::MIN as I || v > i64::MAX as I {
+                    return None;
+                }
+                i[0] = v as i64;
+            }
+        }
+        op = ctl_id(name);
+    } else {
+        let sl = &slot_map()[name];
+        for (k, x) in sl.bs.iter().enumerate() {
+            b[k] = f.get(x);
+        }
+        for (k, x) in sl.ims.iter().enumerate() {
+            i[k] = s64(f.get(x));
+        }
+        op = sl.op;
+    }
+    let mut r = [0u8; 32];
+    r[0..2].copy_from_slice(&op.to_le_bytes());
+    for (k, v) in b.iter().enumerate() {
+        if !(0..=255).contains(v) {
+            return None;
+        }
+        r[2 + k] = *v as u8;
+    }
+    r[12..16].copy_from_slice(&aux.to_le_bytes());
+    r[16..24].copy_from_slice(&i[0].to_le_bytes());
+    r[24..32].copy_from_slice(&i[1].to_le_bytes());
+    Some(r)
+}
+
+pub fn encode_bad(reason: u32) -> [u8; 32] {
+    let mut r = [0u8; 32];
+    r[0..2].copy_from_slice(&IROP_BAD.to_le_bytes());
+    r[12..16].copy_from_slice(&reason.to_le_bytes());
+    r
+}
+
+/// Root of the repository (SMRPG_ROOT overrides the location found at build time).
+pub fn repo_root() -> PathBuf {
+    if let Ok(r) = std::env::var("SMRPG_ROOT") {
+        return PathBuf::from(r);
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    here.ancestors().nth(4).unwrap().to_path_buf()
+}
+
+fn read_ascii_text(p: &Path) -> std::io::Result<String> {
+    let s = std::fs::read_to_string(p)?;
+    // Python text mode: universal newlines
+    Ok(s.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+pub fn gen_ops_header() -> std::io::Result<String> {
+    let mut out: Vec<String> = vec!["/* generated by tools/lifter/gen.py; do not edit */".into(), "#pragma once".into()];
+    out.push(read_ascii_text(&repo_root().join("tools").join("lifter").join("ir_crypto.h"))?);
+    for o in ops::order() {
+        let params = o.fields.iter().map(|x| x.name).collect::<Vec<_>>().join(", ");
+        let body = o.body.replace('\n', " \\\n    ");
+        out.push(format!("#define OP_{}({}) do {{ {} }} while (0)", o.name, params, body));
+    }
+    let en: Vec<String> = irop_ids().iter().map(|(n, _)| format!("IROP_{}", n)).collect();
+    out.push(format!("enum {{ {}, IROP_COUNT }};", en.join(", ")));
+    Ok(out.join("\n") + "\n")
+}
+
+pub fn gen_interp_switch() -> String {
+    let mut out = String::new();
+    for o in ops::order() {
+        let (mut bi, mut ii) = (0, 0);
+        let mut order: Vec<String> = Vec::new();
+        for fld in o.fields {
+            if fld.kind == K::Imm {
+                order.push(format!("i->i[{}]", ii));
+                ii += 1;
+            } else {
+                order.push(format!("i->f[{}]", bi));
+                bi += 1;
+            }
+        }
+        out.push_str(&format!("case IROP_{}: OP_{}({}); break;\n", o.name, o.name, order.join(", ")));
+    }
+    out
+}
+
+/// Write text only when it differs (bytes exact, no newline translation).
+pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
+    if let Ok(old) = std::fs::read(path) {
+        if old == text.as_bytes() {
+            return Ok(false);
+        }
+    }
+    std::fs::write(path, text.as_bytes())?;
+    Ok(true)
+}
+
+pub fn write_all(d: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(d)?;
+    write_if_changed(&d.join("ops_gen.h"), &gen_ops_header()?)?;
+    write_if_changed(&d.join("interp_gen.inc"), &gen_interp_switch())?;
+    Ok(())
+}
